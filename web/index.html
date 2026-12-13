@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="دَفْتَر (Daftar) - المنظومة السحابية المتكاملة لإدارة الأكاديميات والمراكز التعليمية.">
+  <meta name="theme-color" content="#111827">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="دفتر">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png">
+
+  <title>دفتر | نظام إدارة الأكاديميات</title>
+  <link rel="manifest" href="manifest.json">
+
+  <!-- Cairo Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700&display=swap" rel="stylesheet">
+
+  <style>
+    /* Reset & Base */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      font-family: 'Cairo', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      direction: rtl;
+      overflow: hidden;
+      color: #111827;
+    }
+
+    /* Fullscreen Plain White Viewport */
+    #app-startup-loader {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #FFFFFF;
+      z-index: 999999;
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.28s ease;
+      user-select: none;
+      -webkit-user-select: none;
+      padding: 16px;
+    }
+
+    #app-startup-loader.fade-out {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    /* Centered Compact Dark Navy Card */
+    .loader-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      background-color: #111827;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 20px;
+      box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.15);
+      padding: 32px 28px;
+      width: 100%;
+      max-width: 240px;
+    }
+
+    /* Small White Rounded-Square Logo Container */
+    .logo-box {
+      width: 60px;
+      height: 60px;
+      border-radius: 14px;
+      background-color: #FFFFFF;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 22px;
+      padding: 9px;
+      flex-shrink: 0;
+    }
+
+    .logo-img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .logo-fallback {
+      font-size: 28px;
+      font-weight: 900;
+      color: #0F766E;
+      line-height: 1;
+    }
+
+    /* Small Elegant Spinner */
+    .spinner {
+      width: 22px;
+      height: 22px;
+      border: 2.5px solid rgba(255, 255, 255, 0.15);
+      border-radius: 50%;
+      border-top-color: #2DD4BF;
+      animation: spin 0.8s linear infinite;
+      margin-bottom: 14px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Short Loading Label */
+    .loading-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #94A3B8;
+      letter-spacing: -0.2px;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <!-- Centered Dark Navy Card on Plain White Viewport -->
+  <div id="app-startup-loader" aria-live="polite" aria-busy="true">
+    <div class="loader-card">
+      <div class="logo-box">
+        <img src="app_logo.png" alt="شعار دفتر" class="logo-img"
+             onerror="this.style.display='none'; document.getElementById('logo-fallback').style.display='block';">
+        <div id="logo-fallback" class="logo-fallback" style="display: none;">د</div>
+      </div>
+
+      <div class="spinner" aria-hidden="true"></div>
+
+      <p class="loading-label">جاري تجهيز دَفْتَر...</p>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      'use strict';
+
+      var loaderRemoved = false;
+
+      function removeStartupLoader() {
+        if (loaderRemoved) return;
+        loaderRemoved = true;
+
+        var loader = document.getElementById('app-startup-loader');
+        if (!loader) return;
+
+        loader.style.pointerEvents = 'none';
+        loader.classList.add('fade-out');
+
+        setTimeout(function() {
+          if (loader && loader.parentNode) {
+            loader.parentNode.removeChild(loader);
+          }
+          document.documentElement.style.overflow = '';
+          document.body.style.overflow = '';
+        }, 300);
+      }
+
+      // Listen for Flutter Engine official first-frame event
+      window.addEventListener('flutter-first-frame', function() {
+        requestAnimationFrame(function() {
+          requestAnimationFrame(removeStartupLoader);
+        });
+      });
+
+      // Fallback MutationObserver in case first-frame event was already emitted
+      var observer = new MutationObserver(function() {
+        var flutterElement = document.querySelector('flutter-view, flt-glass-pane');
+        if (flutterElement && (flutterElement.children.length > 0 || flutterElement.shadowRoot)) {
+          requestAnimationFrame(function() {
+            requestAnimationFrame(removeStartupLoader);
+          });
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    })();
+  </script>
+
+  <!-- Standard Flutter Bootstrap -->
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

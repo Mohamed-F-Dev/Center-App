@@ -1,0 +1,59 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "academy-management-syste-65ef6",
+          "appId": "1:178808701958:android:8f4e9729c0c04e3e0e6f87",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "academy-management-syste-65ef6",
+          "configurations": {
+            "android": "1:178808701958:android:8f4e9729c0c04e3e0e6f87",
+            "ios": "1:178808701958:ios:1bb3a1a82130c19f0e6f87",
+            "web": "1:178808701958:web:5d05f401bf2056a90e6f87",
+            "windows": "1:178808701958:web:85d02ef0718701750e6f87"
+          }
+        }
+      }
+    }
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "disallowLegacyRuntimeConfig": true,
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ]
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "hosting": { 
+    "site": "daftar-academy",
+    "public": "build/web",
+    "ignore": [ 
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

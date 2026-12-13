@@ -1,0 +1,517 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------------
+    // Identity / role helpers
+    // ---------------------------------------------------------------------
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.get('role', '') == 'superAdmin' ||
+        userData().get('role', '') == 'superAdmin'
+      );
+    }
+
+    function isAcademyAdmin(academyId) {
+      return isAuthenticated() &&
+        userData().get('role', '') == 'admin' &&
+        userData().get('academyId', '') == academyId;
+    }
+
+    function isAcademyTeacher(academyId) {
+      return isAuthenticated() &&
+        userData().get('role', '') == 'teacher' &&
+        userData().get('academyId', '') == academyId;
+    }
+
+    function getTeacherDocId() {
+      return userData().get('teacherId', '');
+    }
+
+    function isSameUser(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isTeacherActive(academyId) {
+      return get(
+        /databases/$(database)/documents/academies/$(academyId)/Teachers/$(getTeacherDocId())
+      ).data.get('isActive', true) != false &&
+      get(
+        /databases/$(database)/documents/academies/$(academyId)/Teachers/$(getTeacherDocId())
+      ).data.get('status', 'active') != 'inactive';
+    }
+
+    function isActiveAcademyTeacher(academyId) {
+      return isAcademyTeacher(academyId) && isTeacherActive(academyId);
+    }
+
+    // ---------------------------------------------------------------------
+    // Subscription / suspension helpers
+    // ---------------------------------------------------------------------
+
+    function academyData(academyId) {
+      return get(/databases/$(database)/documents/academies/$(academyId)).data;
+    }
+
+    function isManuallySuspended(academyId) {
+      return academyData(academyId).get('manualSuspension', false) == true ||
+        academyData(academyId).get('status', '') == 'suspended';
+    }
+
+    function isSubscriptionExpired(academyId) {
+      return academyData(academyId).get('subscriptionStatus', '') == 'expired' ||
+        academyData(academyId).get('subscriptionStatus', '') == 'cancelled' ||
+        (
+          academyData(academyId).get('subscriptionEnd', null) != null &&
+          academyData(academyId).subscriptionEnd.toMillis() <= request.time.toMillis()
+        );
+    }
+
+    // Deliberately treats manual suspension and expiry as separate states.
+    function isAcademyOperational(academyId) {
+      return !isManuallySuspended(academyId) && !isSubscriptionExpired(academyId);
+    }
+
+    // ---------------------------------------------------------------------
+    // Plan limit helpers
+    // ---------------------------------------------------------------------
+
+    function planIdFor(academyId) {
+      return academyData(academyId).get('planId', '');
+    }
+
+    function hasPlan(academyId) {
+      return planIdFor(academyId) != '';
+    }
+
+    function planMaxStudents(academyId) {
+      return !hasPlan(academyId) ? 0 :
+        get(/databases/$(database)/documents/plans/$(planIdFor(academyId)))
+          .data.get(
+            'maxStudents',
+            get(/databases/$(database)/documents/plans/$(planIdFor(academyId)))
+              .data.get('students', 0)
+          );
+    }
+
+    function planMaxTeachers(academyId) {
+      return !hasPlan(academyId) ? 0 :
+        get(/databases/$(database)/documents/plans/$(planIdFor(academyId)))
+          .data.get(
+            'maxTeachers',
+            get(/databases/$(database)/documents/plans/$(planIdFor(academyId)))
+              .data.get('teachers', 0)
+          );
+    }
+
+    function studentLimitAllows(academyId) {
+      return planMaxStudents(academyId) <= 0 ||
+        getAfter(
+          /databases/$(database)/documents/academies/$(academyId)/counters/students
+        ).data.get('count', 0) <= planMaxStudents(academyId);
+    }
+
+    function teacherLimitAllows(academyId) {
+      return planMaxTeachers(academyId) <= 0 ||
+        getAfter(
+          /databases/$(database)/documents/academies/$(academyId)/counters/teachers
+        ).data.get('count', 0) <= planMaxTeachers(academyId);
+    }
+
+    function studentCounterIncremented(academyId) {
+      return getAfter(
+          /databases/$(database)/documents/academies/$(academyId)/counters/students
+        ).data.get('count', 0) ==
+        get(
+          /databases/$(database)/documents/academies/$(academyId)/counters/students
+        ).data.get('count', 0) + 1;
+    }
+
+    function teacherCounterIncremented(academyId) {
+      return getAfter(
+          /databases/$(database)/documents/academies/$(academyId)/counters/teachers
+        ).data.get('count', 0) ==
+        get(
+          /databases/$(database)/documents/academies/$(academyId)/counters/teachers
+        ).data.get('count', 0) + 1;
+    }
+
+    function studentCounterDecremented(academyId) {
+      return getAfter(
+          /databases/$(database)/documents/academies/$(academyId)/counters/students
+        ).data.get('count', 0) ==
+        get(
+          /databases/$(database)/documents/academies/$(academyId)/counters/students
+        ).data.get('count', 0) - 1;
+    }
+
+    function teacherCounterDecremented(academyId) {
+      return getAfter(
+          /databases/$(database)/documents/academies/$(academyId)/counters/teachers
+        ).data.get('count', 0) ==
+        get(
+          /databases/$(database)/documents/academies/$(academyId)/counters/teachers
+        ).data.get('count', 0) - 1;
+    }
+
+    // ---------------------------------------------------------------------
+    // Users
+    // ---------------------------------------------------------------------
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (
+        isSameUser(userId) ||
+        isSuperAdmin() ||
+        (
+          resource.data.get('academyId', '') != '' &&
+          isAcademyAdmin(resource.data.get('academyId', ''))
+        )
+      );
+
+      allow create: if isSuperAdmin();
+
+      // Users may maintain their own profile but can never change role,
+      // academy membership or account status. A teacher may only link their
+      // profile to a teacher document that belongs to their own Auth uid.
+      allow update: if isSuperAdmin() || (
+        isSameUser(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['role', 'academyId', 'isActive', 'createdBy']) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['teacherId']) ||
+          (
+            request.resource.data.get('teacherId', '') != '' &&
+            get(
+              /databases/$(database)/documents/academies/$(resource.data.get('academyId', ''))/Teachers/$(request.resource.data.teacherId)
+            ).data.uid == request.auth.uid
+          )
+        )
+      );
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------------------
+    // Academies
+    // ---------------------------------------------------------------------
+
+    match /academies/{academyId} {
+      allow read: if isAuthenticated();
+
+      allow create, delete: if isSuperAdmin();
+
+      // Academy admins may edit presentation/contact fields only, and only
+      // while their academy is operational. Subscription, status, plan,
+      // suspension and linked-admin fields remain Super Admin-only.
+      allow update: if isSuperAdmin() || (
+        isAcademyAdmin(academyId) &&
+        isAcademyOperational(academyId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'shortDescription', 'fullDescription', 'description',
+          'establishmentYear', 'phone', 'email', 'city', 'address',
+          'ownerName', 'logoUrl', 'logoPath', 'updatedAt'
+        ])
+      );
+
+      // -------------------------------------------------------------------
+      // Notifications: privileged writes are Cloud Function-only.
+      // Academy admins can read their own academy and update read state.
+      // -------------------------------------------------------------------
+      match /notifications/{notificationId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId);
+        allow create: if false;
+        allow update: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['isRead', 'readAt'])
+        );
+        allow delete: if isSuperAdmin() || isAcademyAdmin(academyId);
+      }
+
+      // -------------------------------------------------------------------
+      // Plan usage counters
+      // -------------------------------------------------------------------
+      match /counters/{counterId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId);
+
+        allow create: if counterId in ['students', 'teachers'] && (
+          isSuperAdmin() || (
+            isAcademyAdmin(academyId) &&
+            isAcademyOperational(academyId) &&
+            request.resource.data.get('count', 0) >= 0
+          )
+        );
+
+        allow update: if counterId in ['students', 'teachers'] && (
+          isSuperAdmin() || (
+            isAcademyAdmin(academyId) &&
+            isAcademyOperational(academyId) &&
+            request.resource.data.get('count', 0) >= 0 &&
+            (
+              !resource.data.keys().hasAny(['count']) ||
+              request.resource.data.get('count', 0) == resource.data.get('count', 0) ||
+              request.resource.data.get('count', 0) == resource.data.get('count', 0) + 1 ||
+              request.resource.data.get('count', 0) == resource.data.get('count', 0) - 1
+            )
+          )
+        );
+
+        allow delete: if isSuperAdmin();
+      }
+
+      // -------------------------------------------------------------------
+      // Lessons
+      // -------------------------------------------------------------------
+      match /Lessons/{lessonId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) || (
+          isAcademyTeacher(academyId) && (
+            (resource.data.get('groupId', '') != '' &&
+              get(
+                /databases/$(database)/documents/academies/$(academyId)/Groups/$(resource.data.groupId)
+              ).data.teacherIds.hasAny([getTeacherDocId()])) ||
+            (getTeacherDocId() != '' &&
+              resource.data.get('teacherId', '') == getTeacherDocId()) ||
+            resource.data.get('teacherIds', []).hasAny([getTeacherDocId()])
+          )
+        );
+
+        allow create, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+
+        allow update: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        ) || (
+          isActiveAcademyTeacher(academyId) &&
+          isAcademyOperational(academyId) && (
+            (resource.data.get('groupId', '') != '' &&
+              get(
+                /databases/$(database)/documents/academies/$(academyId)/Groups/$(resource.data.groupId)
+              ).data.teacherIds.hasAny([getTeacherDocId()])) ||
+            (getTeacherDocId() != '' &&
+              resource.data.get('teacherId', '') == getTeacherDocId()) ||
+            resource.data.get('teacherIds', []).hasAny([getTeacherDocId()])
+          ) &&
+          resource.data.status != 'cancelled' &&
+          resource.data.status != 'holiday' &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['status']) ||
+            request.resource.data.status in ['scheduled', 'inProgress', 'completed']
+          ) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'lessonId', 'groupId', 'lessonDate', 'dateString', 'startTime',
+            'endTime', 'teacherId', 'teacherIds', 'isManuallyOverridden',
+            'cancellationReason', 'holidayReason', 'holidayId',
+            'statusModifiedBy', 'statusModifiedAt', 'cancelledBy', 'cancelledAt'
+          ])
+        );
+      }
+
+      // -------------------------------------------------------------------
+      // Schedule exceptions / holidays (admin-managed)
+      // -------------------------------------------------------------------
+      match /ScheduleExceptions/{exceptionId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      // -------------------------------------------------------------------
+      // Attendance
+      // -------------------------------------------------------------------
+      match /Attendance/{attendanceId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+
+        allow create, update: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        ) || (
+          isActiveAcademyTeacher(academyId) &&
+          isAcademyOperational(academyId) &&
+          request.resource.data.get('lessonId', '') != '' &&
+          get(
+            /databases/$(database)/documents/academies/$(academyId)/Lessons/$(request.resource.data.lessonId)
+          ).data.status in ['scheduled', 'inProgress'] &&
+          (
+            (request.resource.data.get('groupId', '') != '' &&
+              get(
+                /databases/$(database)/documents/academies/$(academyId)/Groups/$(request.resource.data.groupId)
+              ).data.teacherIds.hasAny([getTeacherDocId()])) ||
+            (getTeacherDocId() != '' &&
+              get(
+                /databases/$(database)/documents/academies/$(academyId)/Lessons/$(request.resource.data.lessonId)
+              ).data.get('teacherId', '') == getTeacherDocId()) ||
+            get(
+              /databases/$(database)/documents/academies/$(academyId)/Lessons/$(request.resource.data.lessonId)
+            ).data.get('teacherIds', []).hasAny([getTeacherDocId()])
+          )
+        );
+
+        allow delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      // -------------------------------------------------------------------
+      // Groups (assignment is admin-managed; teachers only read)
+      // -------------------------------------------------------------------
+      match /Groups/{groupId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      // -------------------------------------------------------------------
+      // Group memberships (admin-managed; teachers only read)
+      // -------------------------------------------------------------------
+      match /groupMembers/{membershipId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      // -------------------------------------------------------------------
+      // Students (admin-managed; teacher reads only)
+      // -------------------------------------------------------------------
+      match /students/{studentId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+
+        allow create: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) &&
+          isAcademyOperational(academyId) &&
+          studentCounterIncremented(academyId) &&
+          studentLimitAllows(academyId)
+        );
+
+        allow update: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+
+        allow delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) &&
+          isAcademyOperational(academyId) &&
+          studentCounterDecremented(academyId)
+        );
+      }
+
+      // Legacy uppercase collection.
+      match /Students/{studentId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      // -------------------------------------------------------------------
+      // Teachers (admin-managed status; teacher owns profile fields only)
+      // -------------------------------------------------------------------
+      match /Teachers/{teacherId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+
+        allow create: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) &&
+          isAcademyOperational(academyId) &&
+          teacherCounterIncremented(academyId) &&
+          teacherLimitAllows(academyId)
+        );
+
+        allow update: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        ) || (
+          isActiveAcademyTeacher(academyId) &&
+          isAcademyOperational(academyId) &&
+          teacherId == getTeacherDocId() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'email', 'phone', 'specialty', 'gender', 'address',
+            'notes', 'photoUrl', 'photoPath', 'imageUrl', 'imagePath',
+            'updatedAt'
+          ])
+        );
+
+        allow delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) &&
+          isAcademyOperational(academyId) &&
+          teacherCounterDecremented(academyId)
+        );
+      }
+
+      // Legacy lowercase collection.
+      match /teachers/{teacherId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      // -------------------------------------------------------------------
+      // Countries (reference data for students)
+      // -------------------------------------------------------------------
+      match /countries/{countryId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
+          isAcademyTeacher(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      // -------------------------------------------------------------------
+      // Payments / monthly subscriptions (financial data: admin + super only)
+      // -------------------------------------------------------------------
+      match /Payments/{paymentId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      match /payments/{paymentId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+
+      match /monthlySubscriptions/{subscriptionId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId);
+        allow create, update, delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Top-level reference data
+    // ---------------------------------------------------------------------
+
+    match /plans/{planId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /platform_settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+  }
+}

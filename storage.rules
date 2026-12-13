@@ -1,0 +1,69 @@
+rules_version = '2';
+
+// Firebase Storage Security Rules
+// Enforces structured paths organized by Academy ID:
+// - Academies logo: academies/{academyId}/logo/logo.{extension}
+// - Admin profiles: academies/{academyId}/admins/{userUid}/profile.{extension}
+// - Teacher profiles: academies/{academyId}/teachers/{teacherId}/profile.{extension}
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Academy-scoped storage rules
+    match /academies/{academyId} {
+      
+      // Academy logos can be read publicly (for landing pages, app headers, reports)
+      // and written only by Super Admins or the Academy's Admin
+      match /logo/{fileName} {
+        allow read: if true;
+        allow write: if request.auth != null && (
+          request.auth.token.role == 'superAdmin' ||
+          (request.auth.token.academyId == academyId && request.auth.token.role == 'admin')
+        );
+      }
+
+      // Administrator profile pictures.
+      // Super Admins provision administrator accounts; the administrator may
+      // also maintain their own image. Academy admins cannot write another
+      // academy's folder because the academyId claim is checked.
+      match /admins/{userUid}/{fileName} {
+        allow read: if request.auth != null && (
+          request.auth.token.role == 'superAdmin' ||
+          request.auth.token.academyId == academyId
+        );
+        allow write: if request.auth != null && (
+          request.auth.token.role == 'superAdmin' ||
+          (
+            request.auth.token.academyId == academyId &&
+            request.auth.uid == userUid &&
+            request.auth.token.role == 'admin'
+          )
+        );
+      }
+
+      // Teacher profile pictures
+      match /teachers/{teacherId}/{allPaths=**} {
+        allow read: if request.auth != null;
+        allow write: if request.auth != null && (
+          request.auth.token.role == 'superAdmin' ||
+          request.auth.token.role == 'admin' ||
+          request.auth.token.role == 'teacher' ||
+          request.auth.token.academyId == academyId ||
+          request.auth.uid == teacherId ||
+          request.auth.token.teacherId == teacherId
+        );
+      }
+
+      // General assets inside academy folder
+      allow read: if request.auth != null && (
+        request.auth.token.role == 'superAdmin' ||
+        request.auth.token.academyId == academyId
+      );
+      allow write: if request.auth != null && (
+        request.auth.token.role == 'superAdmin' ||
+        (request.auth.token.academyId == academyId && request.auth.token.role == 'admin')
+      );
+    }
+  }
+}
+
