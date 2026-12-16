@@ -1,30 +1,56 @@
-// // This is a basic Flutter widget test.
-// //
-// // To perform an interaction with a widget in your test, use the WidgetTester
-// // utility in the flutter_test package. For example, you can send tap and scroll
-// // gestures. You can also use WidgetTester to find child widgets in the widget
-// // tree, read text, and verify that the values of widget properties are correct.
+import 'package:academy_management_system/core/constants/app_colors.dart';
+import 'package:academy_management_system/core/constants/app_theme.dart';
+import 'package:academy_management_system/core/routing/app_router.dart';
+import 'package:academy_management_system/core/routing/app_routes.dart';
+import 'package:academy_management_system/features/onboarding/presentation/onboarding_content.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-// import 'package:flutter/material.dart';
-// import 'package:flutter_test/flutter_test.dart';
+void main() {
+  group('brand theme', () {
+    test('uses Cairo and the brand primary color', () {
+      final ThemeData theme = AppTheme.light;
 
-// import 'package:academy_management_system/main.dart';
+      expect(AppTheme.fontFamily, 'Cairo');
+      expect(theme.colorScheme.primary, AppColors.primary);
+      expect(theme.scaffoldBackgroundColor, AppColors.canvas);
+    });
+  });
 
-// void main() {
-//   testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-//     // Build our app and trigger a frame.
-//     await tester.pumpWidget(const AcademyApp());
+  group('router', () {
+    test('resolves known routes', () {
+      expect(
+        AppRouter.onGenerateRoute(const RouteSettings(name: AppRoutes.splash)),
+        isA<Route<dynamic>>(),
+      );
+      expect(
+        AppRouter.onGenerateRoute(
+          const RouteSettings(name: AppRoutes.onboarding),
+        ),
+        isA<Route<dynamic>>(),
+      );
+      expect(
+        AppRouter.onGenerateRoute(const RouteSettings(name: AppRoutes.home)),
+        isA<Route<dynamic>>(),
+      );
+    });
 
-//     // Verify that our counter starts at 0.
-//     expect(find.text('0'), findsOneWidget);
-//     expect(find.text('1'), findsNothing);
+    test('falls back to the unknown-route page', () {
+      final Route<dynamic> route = AppRouter.onGenerateRoute(
+        const RouteSettings(name: '/missing'),
+      );
 
-//     // Tap the '+' icon and trigger a frame.
-//     await tester.tap(find.byIcon(Icons.add));
-//     await tester.pump();
+      expect(route, isA<Route<dynamic>>());
+    });
+  });
 
-//     // Verify that our counter has incremented.
-//     expect(find.text('0'), findsNothing);
-//     expect(find.text('1'), findsOneWidget);
-//   });
-// }
+  group('onboarding content', () {
+    test('has three Arabic pages with titles and subtitles', () {
+      expect(OnboardingContent.pages, hasLength(3));
+      for (final OnboardingContent page in OnboardingContent.pages) {
+        expect(page.title.trim(), isNotEmpty);
+        expect(page.subtitle.trim(), isNotEmpty);
+      }
+    });
+  });
+}

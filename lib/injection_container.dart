@@ -1,0 +1,58 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:get_it/get_it.dart';
+import 'package:get_storage/get_storage.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+import 'core/constants/storage_keys.dart';
+import 'core/utils/app_preferences.dart';
+import 'core/utils/connectivity_service.dart';
+import 'core/utils/local_cache.dart';
+import 'features/onboarding/data/repositories/onboarding_repository.dart';
+import 'features/onboarding/presentation/cubit/onboarding_cubit.dart';
+import 'features/splash/data/repositories/splash_repository.dart';
+import 'features/splash/presentation/cubit/splash_cubit.dart';
+
+/// Global service locator.
+final GetIt sl = GetIt.instance;
+
+/// Wires storage, services, repositories, and cubits exactly once.
+Future<void> initDependencies() async {
+  if (sl.isRegistered<GetStorage>()) return;
+
+  await GetStorage.init();
+  await Hive.initFlutter();
+  final Box<dynamic> cacheBox = await Hive.openBox<dynamic>(
+    StorageKeys.cacheBox,
+  );
+
+  // Storage
+  sl.registerLazySingleton<GetStorage>(() => GetStorage());
+  sl.registerLazySingleton<LocalCache>(() => LocalCache(cacheBox));
+  sl.registerLazySingleton<AppPreferences>(
+    () => AppPreferences(sl<GetStorage>()),
+  );
+
+  // Core services
+  sl.registerLazySingleton<Connectivity>(() => Connectivity());
+  sl.registerLazySingleton<ConnectivityService>(
+    () => ConnectivityService(sl<Connectivity>()),
+  );
+
+  // Splash feature
+  sl.registerLazySingleton<SplashRepository>(
+    () => SplashRepository(
+      sl<ConnectivityService>(),
+      sl<AppPreferences>(),
+      sl<LocalCache>(),
+    ),
+  );
+  sl.registerFactory<SplashCubit>(() => SplashCubit(sl<SplashRepository>()));
+
+  // Onboarding feature
+  sl.registerLazySingleton<OnboardingRepository>(
+    () => OnboardingRepository(sl<AppPreferences>()),
+  );
+  sl.registerFactory<OnboardingCubit>(
+    () => OnboardingCubit(sl<OnboardingRepository>()),
+  );
+}

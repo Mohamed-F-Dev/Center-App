@@ -7,7 +7,7 @@
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="دَفْتَر (Daftar) - المنظومة السحابية المتكاملة لإدارة الأكاديميات والمراكز التعليمية.">
-  <meta name="theme-color" content="#111827">
+  <meta name="theme-color" content="#2B5CFF">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -37,14 +37,14 @@
     html, body {
       width: 100%;
       height: 100%;
-      background-color: #FFFFFF;
+      background-color: #2B5CFF;
       font-family: 'Cairo', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       direction: rtl;
       overflow: hidden;
-      color: #111827;
+      color: #FFFFFF;
     }
 
-    /* Fullscreen Plain White Viewport */
+    /* Fullscreen Blue Viewport */
     #app-startup-loader {
       position: fixed;
       inset: 0;
@@ -53,7 +53,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background-color: #FFFFFF;
+      background-color: #2B5CFF;
       z-index: 999999;
       opacity: 1;
       visibility: visible;
@@ -69,34 +69,33 @@
       pointer-events: none;
     }
 
-    /* Centered Compact Dark Navy Card */
+    /* Centered Light Brand Loader */
     .loader-card {
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       text-align: center;
-      background-color: #111827;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 20px;
-      box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.15);
-      padding: 32px 28px;
+      background-color: transparent;
+      border: 0;
+      box-shadow: none;
+      padding: 0;
       width: 100%;
-      max-width: 240px;
+      max-width: 320px;
     }
 
     /* Small White Rounded-Square Logo Container */
     .logo-box {
-      width: 60px;
-      height: 60px;
-      border-radius: 14px;
+      width: 68px;
+      height: 68px;
+      border-radius: 20px;
       background-color: #FFFFFF;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 22px;
-      padding: 9px;
+      margin-bottom: 18px;
+      padding: 11px;
       flex-shrink: 0;
     }
 
@@ -116,13 +115,13 @@
 
     /* Small Elegant Spinner */
     .spinner {
-      width: 22px;
-      height: 22px;
-      border: 2.5px solid rgba(255, 255, 255, 0.15);
+      width: 20px;
+      height: 20px;
+      border: 2.5px solid rgba(255, 255, 255, 0.22);
       border-radius: 50%;
-      border-top-color: #2DD4BF;
+      border-top-color: #FFFFFF;
       animation: spin 0.8s linear infinite;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
 
     @keyframes spin {
@@ -133,14 +132,14 @@
     .loading-label {
       font-size: 12.5px;
       font-weight: 600;
-      color: #94A3B8;
+      color: rgba(255, 255, 255, 0.72);
       letter-spacing: -0.2px;
       margin: 0;
     }
   </style>
 </head>
 <body>
-  <!-- Centered Dark Navy Card on Plain White Viewport -->
+  <!-- Centered brand loader on blue viewport -->
   <div id="app-startup-loader" aria-live="polite" aria-busy="true">
     <div class="loader-card">
       <div class="logo-box">
@@ -151,7 +150,7 @@
 
       <div class="spinner" aria-hidden="true"></div>
 
-      <p class="loading-label">جاري تجهيز دَفْتَر...</p>
+      <p class="loading-label">جارٍ تجهيز مساحة العمل...</p>
     </div>
   </div>
 
