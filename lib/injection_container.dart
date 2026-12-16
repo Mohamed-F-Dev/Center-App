@@ -14,6 +14,12 @@ import 'features/onboarding/data/repositories/onboarding_repository.dart';
 import 'features/onboarding/presentation/cubit/onboarding_cubit.dart';
 import 'features/splash/data/repositories/splash_repository.dart';
 import 'features/splash/presentation/cubit/splash_cubit.dart';
+import 'features/teacher/data/datasources/firebase_teacher_data_source.dart';
+import 'features/teacher/data/repositories/teacher_repository.dart';
+import 'features/teacher/presentation/cubit/teacher_attendance_cubit.dart';
+import 'features/teacher/presentation/cubit/teacher_notifications_cubit.dart';
+import 'features/teacher/presentation/cubit/teacher_student_details_cubit.dart';
+import 'features/teacher/presentation/cubit/teacher_workspace_cubit.dart';
 
 /// Global service locator.
 final GetIt sl = GetIt.instance;
@@ -69,5 +75,25 @@ Future<void> initDependencies() async {
   );
   sl.registerFactory<OnboardingCubit>(
     () => OnboardingCubit(sl<OnboardingRepository>()),
+  );
+
+  // Teacher workspace feature
+  sl.registerLazySingleton<FirebaseTeacherDataSource>(
+    () => FirebaseTeacherDataSource(),
+  );
+  sl.registerLazySingleton<TeacherRepository>(
+    () => TeacherRepository(sl<FirebaseTeacherDataSource>()),
+  );
+  sl.registerFactory<TeacherWorkspaceCubit>(
+    () => TeacherWorkspaceCubit(sl<TeacherRepository>()),
+  );
+  sl.registerFactory<TeacherAttendanceCubit>(
+    () => TeacherAttendanceCubit(sl<TeacherRepository>()),
+  );
+  sl.registerFactory<TeacherStudentDetailsCubit>(
+    () => TeacherStudentDetailsCubit(sl<TeacherRepository>()),
+  );
+  sl.registerFactory<TeacherNotificationsCubit>(
+    () => TeacherNotificationsCubit(sl<TeacherRepository>()),
   );
 }

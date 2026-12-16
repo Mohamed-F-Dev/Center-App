@@ -4,6 +4,7 @@ import '../../features/auth/presentation/pages/login_page.dart';
 import '../../features/home/presentation/pages/home_page.dart';
 import '../../features/onboarding/presentation/pages/onboarding_page.dart';
 import '../../features/splash/presentation/pages/splash_page.dart';
+import '../../features/teacher/presentation/pages/teacher_shell_page.dart';
 import '../constants/app_constants.dart';
 import '../widgets/unknown_route_page.dart';
 import 'app_routes.dart';
@@ -27,6 +28,7 @@ class AppRouter {
               const HomeRouteArguments(),
         ),
       ),
+      AppRoutes.teacherHome => _page(settings, const TeacherShellPage()),
       _ => _page(settings, UnknownRoutePage(routeName: settings.name)),
     };
   }

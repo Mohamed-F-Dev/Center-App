@@ -24,7 +24,7 @@ Future<void> main() async {
   await initializeDateFormatting('ar');
   await _initFirebase();
   await initDependencies();
-
+  DevicePreview.enable();
   runApp(const CenterApp());
 }
 

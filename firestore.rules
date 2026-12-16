@@ -239,6 +239,37 @@ service cloud.firestore {
       }
 
       // -------------------------------------------------------------------
+      // Teacher notifications: academy admin sends, teacher reads own inbox
+      // and can update read state or delete their own notifications.
+      // -------------------------------------------------------------------
+      match /teacherNotifications/{notificationId} {
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) || (
+          isAcademyTeacher(academyId) &&
+          resource.data.get('teacherUid', '') == request.auth.uid
+        );
+
+        allow create: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        );
+
+        allow update: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['isRead', 'readAt'])
+        ) || (
+          isAcademyTeacher(academyId) &&
+          resource.data.get('teacherUid', '') == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['isRead', 'readAt'])
+        );
+
+        allow delete: if isSuperAdmin() || isAcademyAdmin(academyId) || (
+          isAcademyTeacher(academyId) &&
+          resource.data.get('teacherUid', '') == request.auth.uid
+        );
+      }
+
+      // -------------------------------------------------------------------
       // Plan usage counters
       // -------------------------------------------------------------------
       match /counters/{counterId} {

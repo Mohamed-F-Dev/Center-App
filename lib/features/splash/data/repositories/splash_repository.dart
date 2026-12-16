@@ -46,7 +46,10 @@ class SplashRepository {
   Future<String> _resolveSignedInDestination() async {
     try {
       final AuthUser? user = await _authRepository.restoreSession();
-      return user == null ? AppRoutes.login : AppRoutes.home;
+      if (user == null) return AppRoutes.login;
+      return user.role == AuthRole.teacher
+          ? AppRoutes.teacherHome
+          : AppRoutes.home;
     } catch (_) {
       return AppRoutes.login;
     }

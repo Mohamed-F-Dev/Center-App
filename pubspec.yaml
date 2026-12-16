@@ -68,6 +68,7 @@ dependencies:
   font_awesome_flutter: ^11.0.0
   marquee: ^2.3.0
   device_preview: ^3.0.0
+  flutter_native_splash: ^2.4.8
 
   
 

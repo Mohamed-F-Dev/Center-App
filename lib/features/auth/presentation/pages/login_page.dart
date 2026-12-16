@@ -99,6 +99,10 @@ class _LoginViewState extends State<_LoginView> {
           ..showSnackBar(
             const SnackBar(content: Text(AuthStrings.loginSuccess)),
           );
+        if (state.user?.role == AuthRole.teacher) {
+          Navigator.of(context).pushReplacementNamed(AppRoutes.teacherHome);
+          return;
+        }
         Navigator.of(context).pushReplacementNamed(
           AppRoutes.home,
           arguments: const HomeRouteArguments(),
