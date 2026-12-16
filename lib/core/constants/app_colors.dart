@@ -59,6 +59,7 @@ class AppColors {
   static const Color splashGreen = Color(0xFF006B46);
   static const Color splashGreenLight = Color(0xFF0A7650);
   static const Color splashGreenDark = Color(0xFF004D35);
+  static const Color splashGreenDeep = Color(0xFF003D2C);
   static const Color splashCream = Color(0xFFF0E4C8);
   static const Color splashCreamSoft = Color(0xFFE6D8B8);
 

@@ -3,15 +3,23 @@ import '../../../../core/routing/app_routes.dart';
 import '../../../../core/utils/app_preferences.dart';
 import '../../../../core/utils/connectivity_service.dart';
 import '../../../../core/utils/local_cache.dart';
+import '../../../auth/data/models/auth_user.dart';
+import '../../../auth/data/repositories/auth_repository.dart';
 import '../models/splash_startup_result.dart';
 
 /// Prepares the minimum app state needed before the first screen appears.
 class SplashRepository {
-  const SplashRepository(this._connectivity, this._preferences, this._cache);
+  const SplashRepository(
+    this._connectivity,
+    this._preferences,
+    this._cache,
+    this._authRepository,
+  );
 
   final ConnectivityService _connectivity;
   final AppPreferences _preferences;
   final LocalCache _cache;
+  final AuthRepository _authRepository;
 
   Future<SplashStartupResult> prepare() async {
     final bool isOnline = await _readConnectivity();
@@ -19,12 +27,29 @@ class SplashRepository {
 
     await _rememberBootstrap(isOnline: isOnline);
 
+    final String destination;
+    if (isFirstLaunch) {
+      destination = AppRoutes.onboarding;
+    } else {
+      destination = await _resolveSignedInDestination();
+    }
+
     return SplashStartupResult(
-      // destination: isFirstLaunch ? AppRoutes.onboarding : AppRoutes.home,
-      destination: AppRoutes.onboarding,
+      destination: destination,
       isOnline: isOnline,
       isFirstLaunch: isFirstLaunch,
     );
+  }
+
+  /// Existing Firebase sessions go straight to the role home; expired or
+  /// invalid ones land on the login screen.
+  Future<String> _resolveSignedInDestination() async {
+    try {
+      final AuthUser? user = await _authRepository.restoreSession();
+      return user == null ? AppRoutes.login : AppRoutes.home;
+    } catch (_) {
+      return AppRoutes.login;
+    }
   }
 
   Future<bool> _readConnectivity() async {

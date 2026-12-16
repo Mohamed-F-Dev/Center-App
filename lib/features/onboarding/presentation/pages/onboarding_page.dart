@@ -77,7 +77,7 @@ class _OnboardingViewState extends State<_OnboardingView> {
               current.errorMessage != previous.errorMessage),
       listener: (BuildContext context, OnboardingState state) {
         if (state.isCompleted) {
-          Navigator.of(context).pushReplacementNamed(AppRoutes.home);
+          Navigator.of(context).pushReplacementNamed(AppRoutes.login);
           return;
         }
 

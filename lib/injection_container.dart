@@ -7,6 +7,9 @@ import 'core/constants/storage_keys.dart';
 import 'core/utils/app_preferences.dart';
 import 'core/utils/connectivity_service.dart';
 import 'core/utils/local_cache.dart';
+import 'features/auth/data/datasources/firebase_auth_data_source.dart';
+import 'features/auth/data/repositories/auth_repository.dart';
+import 'features/auth/presentation/cubit/auth_cubit.dart';
 import 'features/onboarding/data/repositories/onboarding_repository.dart';
 import 'features/onboarding/presentation/cubit/onboarding_cubit.dart';
 import 'features/splash/data/repositories/splash_repository.dart';
@@ -38,12 +41,24 @@ Future<void> initDependencies() async {
     () => ConnectivityService(sl<Connectivity>()),
   );
 
+  // Auth feature
+  sl.registerLazySingleton<FirebaseAuthDataSource>(
+    () => FirebaseAuthDataSource(),
+  );
+  sl.registerLazySingleton<AuthRepository>(
+    () => AuthRepository(sl<FirebaseAuthDataSource>()),
+  );
+  sl.registerFactory<AuthCubit>(
+    () => AuthCubit(sl<AuthRepository>(), sl<AppPreferences>()),
+  );
+
   // Splash feature
   sl.registerLazySingleton<SplashRepository>(
     () => SplashRepository(
       sl<ConnectivityService>(),
       sl<AppPreferences>(),
       sl<LocalCache>(),
+      sl<AuthRepository>(),
     ),
   );
   sl.registerFactory<SplashCubit>(() => SplashCubit(sl<SplashRepository>()));

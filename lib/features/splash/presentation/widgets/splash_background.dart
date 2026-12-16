@@ -36,7 +36,9 @@ class SplashBackground extends StatelessWidget {
             ),
           ),
           const Positioned.fill(
-            child: IgnorePointer(child: CustomPaint(painter: _SplashGrainPainter())),
+            child: IgnorePointer(
+              child: CustomPaint(painter: _SplashGrainPainter()),
+            ),
           ),
           Positioned.fill(
             child: IgnorePointer(

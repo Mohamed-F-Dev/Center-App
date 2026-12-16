@@ -21,4 +21,18 @@ class AppPreferences {
   Future<void> setLastKnownOnline(bool value) async {
     await _storage.write(StorageKeys.lastKnownOnline, value);
   }
+
+  String get savedLoginEmail =>
+      _storage.read<String>(StorageKeys.savedLoginEmail) ?? '';
+
+  Future<void> setSavedLoginEmail(String value) async {
+    await _storage.write(StorageKeys.savedLoginEmail, value);
+  }
+
+  String get savedLoginRole =>
+      _storage.read<String>(StorageKeys.savedLoginRole) ?? '';
+
+  Future<void> setSavedLoginRole(String value) async {
+    await _storage.write(StorageKeys.savedLoginRole, value);
+  }
 }

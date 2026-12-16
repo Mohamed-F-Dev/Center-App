@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../features/auth/presentation/pages/login_page.dart';
 import '../../features/home/presentation/pages/home_page.dart';
 import '../../features/onboarding/presentation/pages/onboarding_page.dart';
 import '../../features/splash/presentation/pages/splash_page.dart';
@@ -17,6 +18,7 @@ class AppRouter {
     return switch (settings.name) {
       AppRoutes.splash => _page(settings, const SplashPage()),
       AppRoutes.onboarding => _page(settings, const OnboardingPage()),
+      AppRoutes.login => _page(settings, const LoginPage()),
       AppRoutes.home => _page(
         settings,
         HomePage(

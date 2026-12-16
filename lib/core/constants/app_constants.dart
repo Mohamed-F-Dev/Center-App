@@ -14,6 +14,9 @@ class AppConstants {
 
   static const String logoAsset = 'assets/images/app_logo.png';
 
+  /// Sticker-style splash-only logo (thick white outline + soft shadow).
+  static const String splashLogoAsset = 'assets/images/splash_logo.png';
+
   // Onboarding illustrations
   static const String onboardingStudentsAsset =
       'assets/images/onboarding_students.png';

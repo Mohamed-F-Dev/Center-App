@@ -2,6 +2,7 @@ import 'package:academy_management_system/core/constants/app_colors.dart';
 import 'package:academy_management_system/core/constants/app_theme.dart';
 import 'package:academy_management_system/core/routing/app_router.dart';
 import 'package:academy_management_system/core/routing/app_routes.dart';
+import 'package:academy_management_system/features/auth/data/models/auth_user.dart';
 import 'package:academy_management_system/features/onboarding/presentation/onboarding_content.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +31,10 @@ void main() {
         isA<Route<dynamic>>(),
       );
       expect(
+        AppRouter.onGenerateRoute(const RouteSettings(name: AppRoutes.login)),
+        isA<Route<dynamic>>(),
+      );
+      expect(
         AppRouter.onGenerateRoute(const RouteSettings(name: AppRoutes.home)),
         isA<Route<dynamic>>(),
       );
@@ -51,6 +56,18 @@ void main() {
         expect(page.title.trim(), isNotEmpty);
         expect(page.subtitle.trim(), isNotEmpty);
       }
+    });
+  });
+
+  group('auth roles', () {
+    test('maps teacher and parent/student profiles from Firestore', () {
+      expect(AuthRole.fromFirestore('teacher'), AuthRole.teacher);
+      expect(AuthRole.fromFirestore('student'), AuthRole.student);
+      expect(AuthRole.fromFirestore('parent'), AuthRole.student);
+      expect(AuthRole.fromFirestore('admin'), isNull);
+      expect(AuthRole.fromStored('teacher'), AuthRole.teacher);
+      expect(AuthRole.fromStored('student'), AuthRole.student);
+      expect(AuthRole.fromStored(''), isNull);
     });
   });
 }
