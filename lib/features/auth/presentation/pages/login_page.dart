@@ -6,7 +6,6 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/constants/auth_strings.dart';
 import '../../../../core/routing/app_routes.dart';
-import '../../../../core/routing/route_arguments.dart';
 import '../../../../core/utils/app_preferences.dart';
 import '../../../../core/utils/app_validators.dart';
 import '../../../../injection_container.dart';
@@ -99,13 +98,10 @@ class _LoginViewState extends State<_LoginView> {
           ..showSnackBar(
             const SnackBar(content: Text(AuthStrings.loginSuccess)),
           );
-        if (state.user?.role == AuthRole.teacher) {
-          Navigator.of(context).pushReplacementNamed(AppRoutes.teacherHome);
-          return;
-        }
         Navigator.of(context).pushReplacementNamed(
-          AppRoutes.home,
-          arguments: const HomeRouteArguments(),
+          state.user?.role == AuthRole.teacher
+              ? AppRoutes.teacherHome
+              : AppRoutes.studentHome,
         );
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(

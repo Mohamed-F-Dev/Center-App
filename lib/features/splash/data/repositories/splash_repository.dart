@@ -49,7 +49,7 @@ class SplashRepository {
       if (user == null) return AppRoutes.login;
       return user.role == AuthRole.teacher
           ? AppRoutes.teacherHome
-          : AppRoutes.home;
+          : AppRoutes.studentHome;
     } catch (_) {
       return AppRoutes.login;
     }

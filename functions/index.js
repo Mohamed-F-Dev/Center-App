@@ -1,7 +1,11 @@
+const crypto = require("crypto");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onDocumentWritten } = require("firebase-functions/v2/firestore");
 const admin = require("firebase-admin");
+const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
+const { getAuth } = require("firebase-admin/auth");
+const { getStorage } = require("firebase-admin/storage");
 
 admin.initializeApp();
 
@@ -201,7 +205,7 @@ exports.createManagedUser = onCall({ cors: true }, async (request) => {
   const callerUid = request.auth.uid;
 
   // 2. Read authoritative caller profile from Firestore
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists) {
     throw new HttpsError("permission-denied", "ملف المستخدم الخاص بك غير موجود.");
   }
@@ -263,7 +267,7 @@ exports.createManagedUser = onCall({ cors: true }, async (request) => {
   }
 
   // 5. Verify target academy existence and status
-  const academyDoc = await admin.firestore().collection("academies").doc(academyId).get();
+  const academyDoc = await getFirestore().collection("academies").doc(academyId).get();
   if (!academyDoc.exists) {
     throw new HttpsError("not-found", "الأكاديمية المحددة غير موجودة.");
   }
@@ -275,14 +279,14 @@ exports.createManagedUser = onCall({ cors: true }, async (request) => {
   if (callerRole === "admin") {
     assertOperationalAcademyData(academyData);
     if (targetRole === "teacher") {
-      await assertTeacherCapacity(admin.firestore(), academyId, academyData);
+      await assertTeacherCapacity(getFirestore(), academyId, academyData);
     }
   }
 
   // 6. Check for existing Auth user with the same email
   let existingUser = null;
   try {
-    existingUser = await admin.auth().getUserByEmail(email);
+    existingUser = await getAuth().getUserByEmail(email);
   } catch (err) {
     if (err.code !== "auth/user-not-found") {
       console.error("Error checking existing email:", err);
@@ -297,7 +301,7 @@ exports.createManagedUser = onCall({ cors: true }, async (request) => {
   // 7. Create Authentication User
   let newUser;
   try {
-    newUser = await admin.auth().createUser({
+    newUser = await getAuth().createUser({
       email: email,
       displayName: name,
       disabled: false,
@@ -313,12 +317,12 @@ exports.createManagedUser = onCall({ cors: true }, async (request) => {
   // 8. Set custom claims and create Firestore document with rollback
   let isProfileCreated = false;
   try {
-    await admin.auth().setCustomUserClaims(newUser.uid, {
+    await getAuth().setCustomUserClaims(newUser.uid, {
       role: targetRole,
       academyId: academyId,
     });
 
-    const userDocRef = admin.firestore().collection("users").doc(newUser.uid);
+    const userDocRef = getFirestore().collection("users").doc(newUser.uid);
     const profileData = {
       uid: newUser.uid,
       name: name,
@@ -326,8 +330,8 @@ exports.createManagedUser = onCall({ cors: true }, async (request) => {
       role: targetRole,
       academyId: academyId,
       isActive: true,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
       createdBy: callerUid,
     };
 
@@ -342,7 +346,7 @@ exports.createManagedUser = onCall({ cors: true }, async (request) => {
     // Rollback the created Auth user to ensure consistency
     if (!isProfileCreated) {
       try {
-        await admin.auth().deleteUser(newUser.uid);
+        await getAuth().deleteUser(newUser.uid);
         console.log(`Successfully rolled back auth user ${newUser.uid}`);
       } catch (delErr) {
         console.error("Failed to delete orphaned auth user during rollback:", delErr);
@@ -354,7 +358,7 @@ exports.createManagedUser = onCall({ cors: true }, async (request) => {
   // 9. Generate password setup/reset link
   let resetLink = null;
   try {
-    resetLink = await admin.auth().generatePasswordResetLink(email);
+    resetLink = await getAuth().generatePasswordResetLink(email);
   } catch (linkErr) {
     console.warn("Could not generate password reset link:", linkErr);
   }
@@ -392,7 +396,7 @@ exports.deleteManagedUser = onCall({ cors: true }, async (request) => {
   const callerUid = request.auth.uid;
 
   // 2. Read authoritative caller profile
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists) {
     throw new HttpsError("permission-denied", "ملف المستخدم الخاص بك غير موجود.");
   }
@@ -425,7 +429,7 @@ exports.deleteManagedUser = onCall({ cors: true }, async (request) => {
   }
 
   // 5. Read the target profile and enforce the academy scope.
-  const targetDoc = await admin.firestore().collection("users").doc(uid).get();
+  const targetDoc = await getFirestore().collection("users").doc(uid).get();
   if (!targetDoc.exists) {
     throw new HttpsError("not-found", "حساب المستخدم غير موجود.");
   }
@@ -447,12 +451,12 @@ exports.deleteManagedUser = onCall({ cors: true }, async (request) => {
     );
   }
   if (callerRole === "admin") {
-    await assertOperationalAcademy(admin.firestore(), academyId);
+    await assertOperationalAcademy(getFirestore(), academyId);
   }
 
   // 6. Delete the Authentication account (ignore if it was already removed).
   try {
-    await admin.auth().deleteUser(uid);
+    await getAuth().deleteUser(uid);
   } catch (err) {
     if (err.code !== "auth/user-not-found") {
       console.error("Failed to delete auth user:", err);
@@ -462,13 +466,564 @@ exports.deleteManagedUser = onCall({ cors: true }, async (request) => {
 
   // 7. Remove the Firestore profile document.
   try {
-    await admin.firestore().collection("users").doc(uid).delete();
+    await getFirestore().collection("users").doc(uid).delete();
   } catch (err) {
     console.error("Failed to delete user profile:", err);
     throw new HttpsError("internal", "تعذر حذف بيانات المستخدم.");
   }
 
   return { success: true, uid: uid };
+});
+
+// ---------------------------------------------------------------------------
+// Student account provisioning helpers
+// ---------------------------------------------------------------------------
+
+// Short student codes: "ST-" + 4 chars from an unambiguous alphabet
+// (no 0/O/1/I). Generated on the client with nanoid and validated here; kept
+// collision-free by a persistent studentCodes registry checked in a transaction.
+const STUDENT_CODE_PREFIX = "ST-";
+const STUDENT_CODE_LENGTH = 4;
+const STUDENT_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const STUDENT_CODE_PATTERN = /^ST-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/;
+
+function normalizeStudentCode(value) {
+  let code =
+    typeof value === "string"
+      ? value.trim().toUpperCase().replace(/\s+/g, "")
+      : "";
+  if (code.startsWith("ST") && !code.startsWith("ST-")) {
+    code = `ST-${code.slice(2)}`;
+  }
+  return code;
+}
+
+function cleanStudentText(value, maxLength = 300) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return "";
+  return text.slice(0, maxLength);
+}
+
+/**
+ * Normalizes an Egyptian/international parent phone into a consistent digit
+ * string used both as the stored parentPhone and as the student's Auth password.
+ * Examples: "+20 101 234 5678" -> "01012345678", "00201012345678" -> "01012345678".
+ */
+function normalizeParentPhone(value) {
+  let digits = typeof value === "string" ? value.replace(/\D+/g, "") : "";
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.startsWith("20") && digits.length >= 11) {
+    digits = `0${digits.slice(2)}`;
+  } else if (digits.length === 10 && digits.startsWith("1")) {
+    digits = `0${digits}`;
+  }
+  return digits;
+}
+
+/** Produces a lowercase ASCII slug suitable for a domain label. */
+function slugifyAscii(value, maxLength = 24) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, maxLength);
+}
+
+/**
+ * Resolves the center slug used in `{studentCode}@{slug}.com`:
+ * explicit academy.slug -> ASCII academy name -> academy code -> "daftar".
+ */
+function resolveCenterSlug(academyData) {
+  const explicit = slugifyAscii(
+    academyData.slug || academyData.subdomain || academyData.centerSlug
+  );
+  if (explicit.length >= 2) return explicit;
+
+  const nameSlug = slugifyAscii(
+    academyData.nameEn || academyData.englishName || academyData.name
+  );
+  if (nameSlug.length >= 2) return nameSlug;
+
+  const codeSlug = slugifyAscii(academyData.code);
+  if (codeSlug.length >= 2) return codeSlug;
+
+  return "daftar";
+}
+
+function generateStudentCode() {
+  const bytes = crypto.randomBytes(STUDENT_CODE_LENGTH);
+  let suffix = "";
+  for (let index = 0; index < STUDENT_CODE_LENGTH; index += 1) {
+    suffix += STUDENT_CODE_ALPHABET[bytes[index] % STUDENT_CODE_ALPHABET.length];
+  }
+  return `${STUDENT_CODE_PREFIX}${suffix}`;
+}
+
+async function getStudentCount(db, academyId) {
+  const counterSnap = await db
+    .collection("academies")
+    .doc(academyId)
+    .collection("counters")
+    .doc("students")
+    .get();
+  const rawCount = Number(counterSnap.data()?.count);
+  if (counterSnap.exists && Number.isFinite(rawCount)) return rawCount;
+
+  const studentsSnap = await db
+    .collection("academies")
+    .doc(academyId)
+    .collection("students")
+    .get();
+  return studentsSnap.size;
+}
+
+async function assertStudentCapacity(db, academyId, academyData, currentCount) {
+  const count = Number.isFinite(currentCount)
+    ? currentCount
+    : await getStudentCount(db, academyId);
+
+  const planId = (academyData.planId || "").toString().trim();
+  if (!planId) return;
+  const planSnap = await db.collection("plans").doc(planId).get();
+  if (!planSnap.exists) return;
+  const plan = planSnap.data() || {};
+  const limit = Number(plan.maxStudents ?? plan.students ?? 0);
+  if (!Number.isFinite(limit) || limit <= 0 || count < limit) return;
+
+  const planName = (plan.nameAr || plan.name || "").toString().trim();
+  throw new HttpsError(
+    "failed-precondition",
+    `وصلت الأكاديمية إلى الحد الأقصى لعدد الطلاب (${limit})` +
+      (planName ? ` في خطة ${planName}.` : ".")
+  );
+}
+
+async function assertGroupsAvailable(db, academyId, groupIds) {
+  const academyRef = db.collection("academies").doc(academyId);
+  for (const groupId of groupIds) {
+    const groupSnap = await academyRef.collection("Groups").doc(groupId).get();
+    if (!groupSnap.exists) {
+      throw new HttpsError("not-found", "المجموعة المحددة غير موجودة.");
+    }
+    const groupData = groupSnap.data() || {};
+    const capacity = Number(groupData.capacity ?? 0);
+    if (!Number.isFinite(capacity) || capacity <= 0) continue;
+
+    const membersSnap = await academyRef
+      .collection("groupMembers")
+      .where("groupId", "==", groupId)
+      .get();
+    const activeCount = membersSnap.docs.filter(
+      (doc) => (doc.data()?.status || "") === "active"
+    ).length;
+    if (activeCount >= capacity) {
+      const groupName = (groupData.name || "").toString().trim();
+      throw new HttpsError(
+        "failed-precondition",
+        `المجموعة ${groupName} مكتملة العدد (${capacity}/${capacity}).`
+      );
+    }
+  }
+}
+
+/**
+ * Callable Cloud Function: createStudentAccount
+ * Creates a student end-to-end following the createManagedUser pattern:
+ * 1. Validates the caller (active admin of the academy or superAdmin).
+ * 2. Generates a unique, short, collision-free student code (registry-backed).
+ * 3. Creates a Firebase Auth user with email `{code}@{centerSlug}.com` and
+ *    password = normalized parent phone (never stored in plaintext).
+ * 4. Sets custom claims `{ role: "student", academyId, studentId }`.
+ * 5. Writes `users/{uid}`, the student document (with studentCode, normalized
+ *    parentPhone, uid, authEmail), group memberships and counters atomically.
+ */
+exports.createStudentAccount = onCall({ cors: true }, async (request) => {
+  // 1. Require authenticated caller and read the authoritative profile.
+  if (!request.auth || !request.auth.uid) {
+    throw new HttpsError("unauthenticated", "يجب تسجيل الدخول لتنفيذ هذه العملية.");
+  }
+
+  const callerUid = request.auth.uid;
+  const db = getFirestore();
+  const callerDoc = await db.collection("users").doc(callerUid).get();
+  if (!callerDoc.exists) {
+    throw new HttpsError("permission-denied", "ملف المستخدم الخاص بك غير موجود.");
+  }
+
+  const callerData = callerDoc.data() || {};
+  if (callerData.isActive !== true) {
+    throw new HttpsError("permission-denied", "حسابك معطل ولا يملك صلاحية إضافة طلاب.");
+  }
+  const callerRole = callerData.role;
+  if (callerRole !== "superAdmin" && callerRole !== "admin") {
+    throw new HttpsError("permission-denied", "ليس لديك صلاحية لإضافة طلاب.");
+  }
+
+  // 2. Validate input fields.
+  const data = request.data || {};
+  const name = cleanStudentText(data.name, 160);
+  if (!name) {
+    throw new HttpsError("invalid-argument", "اسم الطالب مطلوب.");
+  }
+
+  const rawParentPhoneInput =
+    typeof data.parentPhone === "string" && data.parentPhone.trim()
+      ? data.parentPhone.trim()
+      : typeof data.guardianPhone === "string"
+        ? data.guardianPhone.trim()
+        : "";
+  if (!rawParentPhoneInput) {
+    throw new HttpsError(
+      "invalid-argument",
+      "رقم ولي الأمر مطلوب لإنشاء حساب الطالب."
+    );
+  }
+  const parentPhone = normalizeParentPhone(rawParentPhoneInput);
+  if (parentPhone.length < 6) {
+    throw new HttpsError(
+      "invalid-argument",
+      "رقم ولي الأمر قصير جداً. يجب ألا يقل عن 6 أرقام ليكون صالحاً ككلمة مرور."
+    );
+  }
+  if (parentPhone.length > 128) {
+    throw new HttpsError("invalid-argument", "رقم ولي الأمر غير صالح.");
+  }
+
+  let academyId = typeof data.academyId === "string" ? data.academyId.trim() : "";
+  if (callerRole === "admin") {
+    const callerAcademyId =
+      typeof callerData.academyId === "string" ? callerData.academyId.trim() : "";
+    if (!callerAcademyId || (academyId && academyId !== callerAcademyId)) {
+      throw new HttpsError(
+        "permission-denied",
+        "لا يمكنك إنشاء طلاب خارج نطاق أكاديميتك."
+      );
+    }
+    academyId = callerAcademyId;
+  }
+  if (!academyId) {
+    throw new HttpsError("invalid-argument", "معرف الأكاديمية مطلوب.");
+  }
+
+  // 3. Verify the academy, operational state, plan limit and group capacity.
+  const academyRef = db.collection("academies").doc(academyId);
+  const academyDoc = await academyRef.get();
+  if (!academyDoc.exists) {
+    throw new HttpsError("not-found", "الأكاديمية المحددة غير موجودة.");
+  }
+  const academyData = academyDoc.data() || {};
+  if (callerRole === "admin") {
+    assertOperationalAcademyData(academyData);
+  }
+
+  const initialStudentCount = await getStudentCount(db, academyId);
+  await assertStudentCapacity(db, academyId, academyData, initialStudentCount);
+
+  const rawGroupIds = Array.isArray(data.groupIds) ? data.groupIds : [];
+  const groupIds = [
+    ...new Set(
+      rawGroupIds
+        .map((id) => (typeof id === "string" ? id.trim() : ""))
+        .filter(Boolean)
+    ),
+  ];
+  await assertGroupsAvailable(db, academyId, groupIds);
+
+  const centerSlug = resolveCenterSlug(academyData);
+  const studentsCollection = academyRef.collection("students");
+  const codesCollection = academyRef.collection("studentCodes");
+  const studentRef = studentsCollection.doc();
+
+  // 4. Allocate one unique short code (client-supplied via nanoid when present,
+  //    server fallback otherwise) and create the Firebase Auth user.
+  //    The studentCodes registry doc is never deleted with the student, so a
+  //    code can never be reused after a student is removed.
+  const requestedCodeRaw =
+    typeof data.studentCode === "string" ? data.studentCode.trim() : "";
+  const requestedCode = normalizeStudentCode(requestedCodeRaw);
+  if (requestedCodeRaw && !STUDENT_CODE_PATTERN.test(requestedCode)) {
+    throw new HttpsError(
+      "invalid-argument",
+      "كود الطالب غير صالح. الصيغة المطلوبة ST-XXXX (مثال: ST-4829)."
+    );
+  }
+
+  const codeCollisionError = () =>
+    new HttpsError(
+      "already-exists",
+      "كود الطالب مستخدم بالفعل. يرجى المحاولة مرة أخرى."
+    );
+
+  async function isCodeTaken(code, candidateRef, email) {
+    const [codeSnap, legacySnap] = await Promise.all([
+      candidateRef.get(),
+      studentsCollection.where("studentCode", "==", code).limit(1).get(),
+    ]);
+    if (codeSnap.exists || !legacySnap.empty) return true;
+    try {
+      await getAuth().getUserByEmail(email);
+      return true;
+    } catch (err) {
+      if (err.code === "auth/user-not-found") return false;
+      console.error("Error checking existing student email:", err);
+      throw new HttpsError("internal", "فشل التحقق من بريد الطالب.");
+    }
+  }
+
+  async function reserveCode(code, candidateRef) {
+    return db.runTransaction(async (transaction) => {
+      const freshSnap = await transaction.get(candidateRef);
+      if (freshSnap.exists) return false;
+      transaction.set(candidateRef, {
+        code,
+        academyId,
+        studentId: studentRef.id,
+        status: "reserved",
+        createdAt: FieldValue.serverTimestamp(),
+        createdBy: callerUid,
+      });
+      return true;
+    });
+  }
+
+  async function createAuthUserForCode(code, candidateRef) {
+    const email = `${code.toLowerCase()}@${centerSlug}.com`;
+    try {
+      const user = await getAuth().createUser({
+        email,
+        password: parentPhone,
+        displayName: name,
+        disabled: false,
+      });
+      return { user, email };
+    } catch (err) {
+      await candidateRef.delete().catch(() => {});
+      if (err.code === "auth/email-already-exists") {
+        throw codeCollisionError();
+      }
+      if (
+        err.code === "auth/invalid-password" ||
+        err.code === "auth/weak-password"
+      ) {
+        throw new HttpsError(
+          "invalid-argument",
+          "رقم ولي الأمر غير صالح ككلمة مرور لحساب الطالب (الحد الأدنى 6 خانات)."
+        );
+      }
+      if (err.code === "auth/invalid-email") {
+        throw new HttpsError("invalid-argument", "بريد الطالب الإلكتروني غير صالح.");
+      }
+      if (err.code === "auth/operation-not-allowed") {
+        throw new HttpsError(
+          "failed-precondition",
+          "تسجيل الدخول بالبريد وكلمة المرور غير مفعّل في Firebase Authentication."
+        );
+      }
+      console.error("Failed to create student auth user:", err);
+      throw new HttpsError("internal", "تعذر إنشاء حساب المصادقة للطالب.");
+    }
+  }
+
+  let allocatedCode = "";
+  let allocatedEmail = "";
+  let codeRef = null;
+  let newUser = null;
+
+  if (requestedCode) {
+    const candidateRef = codesCollection.doc(requestedCode);
+    const candidateEmail = `${requestedCode.toLowerCase()}@${centerSlug}.com`;
+    if (await isCodeTaken(requestedCode, candidateRef, candidateEmail)) {
+      throw codeCollisionError();
+    }
+    const reserved = await reserveCode(requestedCode, candidateRef);
+    if (!reserved) throw codeCollisionError();
+    const created = await createAuthUserForCode(requestedCode, candidateRef);
+    newUser = created.user;
+    allocatedCode = requestedCode;
+    allocatedEmail = created.email;
+    codeRef = candidateRef;
+  } else {
+    // Backward-compatible server-side generation for callers that do not send
+    // a nanoid-generated code.
+    const maxAttempts = 25;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const code = generateStudentCode();
+      const candidateRef = codesCollection.doc(code);
+      const candidateEmail = `${code.toLowerCase()}@${centerSlug}.com`;
+      if (await isCodeTaken(code, candidateRef, candidateEmail)) continue;
+      const reserved = await reserveCode(code, candidateRef);
+      if (!reserved) continue;
+      try {
+        const created = await createAuthUserForCode(code, candidateRef);
+        newUser = created.user;
+        allocatedCode = code;
+        allocatedEmail = created.email;
+        codeRef = candidateRef;
+        break;
+      } catch (err) {
+        if (
+          err instanceof HttpsError &&
+          String(err.code || "").includes("already-exists")
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  if (!newUser || !codeRef) {
+    throw new HttpsError(
+      "already-exists",
+      "تعذر توليد كود طالب فريد بعد عدة محاولات. حاول مرة أخرى."
+    );
+  }
+
+  // 5. Set custom claims and persist everything in one Firestore transaction,
+  //    rolling back the Auth user and code reservation on any failure.
+  try {
+    await getAuth().setCustomUserClaims(newUser.uid, {
+      role: "student",
+      academyId,
+      studentId: studentRef.id,
+    });
+
+    const rawAge = data.age;
+    const ageValue =
+      rawAge === null || rawAge === undefined || rawAge === ""
+        ? Number.NaN
+        : Number(rawAge);
+    const age = Number.isFinite(ageValue) ? Math.trunc(ageValue) : null;
+    const rawBalance = Number(data.balance ?? 0);
+    const balance = Number.isFinite(rawBalance) ? rawBalance : 0;
+    const guardianName = cleanStudentText(data.guardianName, 160);
+
+    await db.runTransaction(async (transaction) => {
+      const counterRef = academyRef.collection("counters").doc("students");
+      const counterSnap = await transaction.get(counterRef);
+      const counterCount = Number(counterSnap.data()?.count);
+      const currentCount = Number.isFinite(counterCount)
+        ? counterCount
+        : initialStudentCount;
+
+      const planId = (academyData.planId || "").toString().trim();
+      let maxStudents = 0;
+      let planName = "";
+      if (planId) {
+        const planSnap = await transaction.get(db.collection("plans").doc(planId));
+        const plan = planSnap.data() || {};
+        maxStudents = Number(plan.maxStudents ?? plan.students ?? 0);
+        planName = (plan.nameAr || plan.name || "").toString().trim();
+      }
+      if (maxStudents > 0 && currentCount >= maxStudents) {
+        throw new HttpsError(
+          "failed-precondition",
+          `وصلت الأكاديمية إلى الحد الأقصى لعدد الطلاب (${maxStudents})` +
+            (planName ? ` في خطة ${planName}.` : ".")
+        );
+      }
+
+      transaction.set(db.collection("users").doc(newUser.uid), {
+        uid: newUser.uid,
+        name,
+        email: allocatedEmail,
+        role: "student",
+        academyId,
+        studentId: studentRef.id,
+        isActive: true,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        createdBy: callerUid,
+      });
+
+      transaction.set(studentRef, {
+        studentId: studentRef.id,
+        uid: newUser.uid,
+        studentCode: allocatedCode,
+        studentNumber: allocatedCode,
+        authEmail: allocatedEmail,
+        fullName: name,
+        name,
+        phone: cleanStudentText(data.phone, 40),
+        guardianName,
+        guardian: guardianName,
+        guardianPhone: parentPhone,
+        parentPhone,
+        birthDate: cleanStudentText(data.birthDate, 40),
+        age,
+        address: cleanStudentText(data.address, 400),
+        gender: cleanStudentText(data.gender, 20),
+        countryId: cleanStudentText(data.countryId, 120),
+        countryName: cleanStudentText(data.countryName, 160),
+        status: data.status === "inactive" ? "inactive" : "active",
+        notes: cleanStudentText(data.notes, 1000),
+        balance,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        createdBy: callerUid,
+      });
+
+      transaction.set(
+        codeRef,
+        {
+          status: "active",
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      for (const groupId of groupIds) {
+        const membershipId = `${groupId}_${studentRef.id}`;
+        transaction.set(
+          academyRef.collection("groupMembers").doc(membershipId),
+          {
+            membershipId,
+            studentId: studentRef.id,
+            groupId,
+            joinedAt: FieldValue.serverTimestamp(),
+            status: "active",
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }
+        );
+        transaction.update(academyRef.collection("Groups").doc(groupId), {
+          students: FieldValue.increment(1),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      transaction.set(
+        counterRef,
+        {
+          count: currentCount + 1,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
+  } catch (err) {
+    console.error("Failed to persist student:", err);
+    try {
+      await getAuth().deleteUser(newUser.uid);
+    } catch (delErr) {
+      console.error("Failed to rollback student auth user:", delErr);
+    }
+    await codeRef.delete().catch(() => {});
+    if (err instanceof HttpsError) throw err;
+    throw new HttpsError("internal", "تعذر حفظ بيانات الطالب في قاعدة البيانات.");
+  }
+
+  return {
+    success: true,
+    studentId: studentRef.id,
+    uid: newUser.uid,
+    studentCode: allocatedCode,
+    email: allocatedEmail,
+    parentPhone,
+    academyId,
+  };
 });
 
 /**
@@ -479,7 +1034,7 @@ exports.deleteManagedUser = onCall({ cors: true }, async (request) => {
  * 3. All files stored under academies/{academyId}/ in Firebase Storage.
  * 4. The academy document itself and all subcollections recursively
  *    (students, Teachers, Groups, groupMembers, Lessons, Attendance, Payments,
- *    monthlySubscriptions, etc.) via admin.firestore().recursiveDelete().
+ *    monthlySubscriptions, etc.) via getFirestore().recursiveDelete().
  *
  * Security & Guardrails:
  * - Only callable by an active Super Admin (role === "superAdmin" and isActive === true).
@@ -496,7 +1051,7 @@ exports.deleteAcademyPermanently = onCall({ cors: true }, async (request) => {
   const callerUid = request.auth.uid;
 
   // 2. Authoritative caller profile check
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists) {
     throw new HttpsError("permission-denied", "ملف المستخدم الخاص بك غير موجود.");
   }
@@ -526,7 +1081,7 @@ exports.deleteAcademyPermanently = onCall({ cors: true }, async (request) => {
   }
 
   // 4. Verify target academy existence and matching confirmation name
-  const academyRef = admin.firestore().collection("academies").doc(academyId);
+  const academyRef = getFirestore().collection("academies").doc(academyId);
   const academyDoc = await academyRef.get();
   if (!academyDoc.exists) {
     throw new HttpsError("not-found", "الأكاديمية المحددة غير موجودة.");
@@ -567,7 +1122,7 @@ exports.deleteAcademyPermanently = onCall({ cors: true }, async (request) => {
     // Only delete admin or teacher roles
     if (userData.role === "admin" || userData.role === "teacher") {
       try {
-        await admin.auth().deleteUser(uid);
+        await getAuth().deleteUser(uid);
         deletedAuthUids.add(uid);
         console.log(`Deleted Auth user ${uid} (${userData.email}) for academy ${academyId}`);
       } catch (err) {
@@ -596,9 +1151,9 @@ exports.deleteAcademyPermanently = onCall({ cors: true }, async (request) => {
         !deletedAuthUids.has(candidateUid)
       ) {
         try {
-          const authUser = await admin.auth().getUser(candidateUid);
+          const authUser = await getAuth().getUser(candidateUid);
           if (authUser && authUser.customClaims?.role !== "superAdmin") {
-            await admin.auth().deleteUser(candidateUid);
+            await getAuth().deleteUser(candidateUid);
             deletedAuthUids.add(candidateUid);
             console.log(`Deleted additional teacher Auth user ${candidateUid}`);
           }
@@ -613,7 +1168,7 @@ exports.deleteAcademyPermanently = onCall({ cors: true }, async (request) => {
 
   // 6. Delete all files in Firebase Storage under academies/{academyId}/
   try {
-    const bucket = admin.storage().bucket();
+    const bucket = getStorage().bucket();
     const prefix = `academies/${academyId}/`;
     await bucket.deleteFiles({ prefix });
     console.log(`Deleted storage files with prefix ${prefix}`);
@@ -623,7 +1178,7 @@ exports.deleteAcademyPermanently = onCall({ cors: true }, async (request) => {
 
   // 7. Recursive cascade delete of the Firestore academy document and all its subcollections
   try {
-    await admin.firestore().recursiveDelete(academyRef);
+    await getFirestore().recursiveDelete(academyRef);
     console.log(`Successfully recursive-deleted academy Firestore tree for ${academyId}`);
   } catch (err) {
     console.error(`Failed to recursiveDelete academy ${academyId}:`, err);
@@ -666,7 +1221,7 @@ exports.cleanupTeacherGroupsField = onCall({ cors: true }, async (request) => {
   const callerUid = request.auth.uid;
 
   // 2. Read authoritative caller profile
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists) {
     throw new HttpsError("permission-denied", "ملف المستخدم الخاص بك غير موجود.");
   }
@@ -704,7 +1259,7 @@ exports.cleanupTeacherGroupsField = onCall({ cors: true }, async (request) => {
   } else if (requestedAcademyId) {
     academyIds = [requestedAcademyId];
   } else {
-    const academiesSnapshot = await admin.firestore().collection("academies").get();
+    const academiesSnapshot = await getFirestore().collection("academies").get();
     academyIds = academiesSnapshot.docs.map((doc) => doc.id);
   }
 
@@ -713,13 +1268,13 @@ exports.cleanupTeacherGroupsField = onCall({ cors: true }, async (request) => {
   const batches = [];
 
   for (const academyId of academyIds) {
-    const teachersSnapshot = await admin.firestore()
+    const teachersSnapshot = await getFirestore()
       .collection("academies")
       .doc(academyId)
       .collection("Teachers")
       .get();
 
-    let batch = admin.firestore().batch();
+    let batch = getFirestore().batch();
     let operationsInBatch = 0;
 
     for (const teacherDoc of teachersSnapshot.docs) {
@@ -733,13 +1288,13 @@ exports.cleanupTeacherGroupsField = onCall({ cors: true }, async (request) => {
       if (dryRun) continue;
 
       batch.update(teacherDoc.ref, {
-        groups: admin.firestore.FieldValue.delete(),
+        groups: FieldValue.delete(),
       });
       operationsInBatch += 1;
 
       if (operationsInBatch >= 400) {
         batches.push(batch);
-        batch = admin.firestore().batch();
+        batch = getFirestore().batch();
         operationsInBatch = 0;
       }
     }
@@ -793,7 +1348,7 @@ function getCairoDateInfo(date = new Date()) {
  * Core idempotent lesson generator for a single academy on a given date.
  */
 async function generateLessonsForAcademyDate(academyId, targetDateString, targetDayOfWeek, targetDateObj) {
-  const db = admin.firestore();
+  const db = getFirestore();
 
   // 1. Check academy status
   const academyDoc = await db.collection("academies").doc(academyId).get();
@@ -950,7 +1505,7 @@ async function generateLessonsForAcademyDate(academyId, targetDateString, target
         teacherId: primaryTeacherId,
         teacherIds: teacherIds,
         teacherName: teacherName,
-        lessonDate: admin.firestore.Timestamp.fromDate(targetDateObj),
+        lessonDate: Timestamp.fromDate(targetDateObj),
         dateString: targetDateString,
         startTime: startTime,
         endTime: endTime,
@@ -959,11 +1514,11 @@ async function generateLessonsForAcademyDate(academyId, targetDateString, target
         isGeneratedAutomatically: true,
         cancellationReason: cancellationReason,
         holidayId: holidayId,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
       };
 
       if (!existingSnap.exists) {
-        lessonPayload.createdAt = admin.firestore.FieldValue.serverTimestamp();
+        lessonPayload.createdAt = FieldValue.serverTimestamp();
       }
 
       currentBatch.set(lessonRef, lessonPayload, { merge: true });
@@ -1012,7 +1567,7 @@ exports.dailyLessonGeneration = onSchedule(
     const cairoInfo = getCairoDateInfo();
     console.log(`[dailyLessonGeneration] Running for date: ${cairoInfo.dateString} (${cairoInfo.dayOfWeek})`);
 
-    const db = admin.firestore();
+    const db = getFirestore();
     const academiesSnap = await db.collection("academies").get();
 
     let totalCreated = 0;
@@ -1050,7 +1605,7 @@ exports.syncLessonsOnGroupChange = onDocumentWritten(
   async (event) => {
     const academyId = event.params.academyId;
     const groupId = event.params.groupId;
-    const db = admin.firestore();
+    const db = getFirestore();
 
     const cairoInfo = getCairoDateInfo();
     const todayDateString = cairoInfo.dateString;
@@ -1077,7 +1632,7 @@ exports.syncLessonsOnGroupChange = onDocumentWritten(
         batch.update(doc.ref, {
           status: "cancelled",
           cancellationReason: "تم حذف المجموعة",
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         });
       }
       await batch.commit();
@@ -1181,12 +1736,12 @@ exports.syncLessonsOnGroupChange = onDocumentWritten(
         batch.update(doc.ref, {
           status: "cancelled",
           cancellationReason: "تم تغيير جدول المجموعة الأسبوعي",
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         });
       } else {
         // Weekday still active: update times and metadata
         const updates = {
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         };
         if (nameChanged) updates.groupName = (afterData.name || "").trim();
         if (subjectChanged) updates.subject = (afterData.subject || "").trim();
@@ -1221,7 +1776,7 @@ exports.generateLessonsForDate = onCall({ cors: true }, async (request) => {
   }
 
   const callerUid = request.auth.uid;
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists || callerDoc.data().isActive !== true) {
     throw new HttpsError("permission-denied", "حسابك معطل أو غير مصرح له.");
   }
@@ -1238,7 +1793,7 @@ exports.generateLessonsForDate = onCall({ cors: true }, async (request) => {
     throw new HttpsError("invalid-argument", "معرف الأكاديمية مطلوب.");
   }
   if (callerRole === "admin") {
-    await assertOperationalAcademy(admin.firestore(), academyId);
+    await assertOperationalAcademy(getFirestore(), academyId);
   }
 
   let targetDateString = typeof data.dateString === "string" ? data.dateString.trim() : "";
@@ -1279,7 +1834,7 @@ exports.cancelLesson = onCall({ cors: true }, async (request) => {
   }
 
   const callerUid = request.auth.uid;
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists || callerDoc.data().isActive !== true) {
     throw new HttpsError("permission-denied", "حسابك غير مصرح له بتنفيذ هذه العملية.");
   }
@@ -1299,7 +1854,7 @@ exports.cancelLesson = onCall({ cors: true }, async (request) => {
     throw new HttpsError("invalid-argument", "معرف الأكاديمية والدرس مطلوبان.");
   }
   if (callerRole === "admin") {
-    await assertOperationalAcademy(admin.firestore(), academyId);
+    await assertOperationalAcademy(getFirestore(), academyId);
   }
 
   const lessonRef = admin
@@ -1328,16 +1883,16 @@ exports.cancelLesson = onCall({ cors: true }, async (request) => {
     );
   }
 
-  const batch = admin.firestore().batch();
+  const batch = getFirestore().batch();
   batch.update(lessonRef, {
     status: "cancelled",
     cancellationReason: reason || "تم الإلغاء بواسطة مدير الأكاديمية",
     cancelledBy: callerUid,
-    cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
+    cancelledAt: FieldValue.serverTimestamp(),
     isManuallyOverridden: true,
     statusModifiedBy: callerUid,
-    statusModifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    statusModifiedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
   });
 
   const exceptionRef = admin
@@ -1354,7 +1909,7 @@ exports.cancelLesson = onCall({ cors: true }, async (request) => {
     type: "cancellation",
     reason: reason || "تم الإلغاء بواسطة مدير الأكاديمية",
     createdBy: callerUid,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   await batch.commit();
@@ -1372,7 +1927,7 @@ exports.declareGroupHoliday = onCall({ cors: true }, async (request) => {
   }
 
   const callerUid = request.auth.uid;
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists || callerDoc.data().isActive !== true) {
     throw new HttpsError("permission-denied", "حسابك غير مصرح له بتنفيذ هذه العملية.");
   }
@@ -1393,10 +1948,10 @@ exports.declareGroupHoliday = onCall({ cors: true }, async (request) => {
     throw new HttpsError("invalid-argument", "يرجى تحديد الأكاديمية والتاريخ بصيغة YYYY-MM-DD.");
   }
   if (callerRole === "admin") {
-    await assertOperationalAcademy(admin.firestore(), academyId);
+    await assertOperationalAcademy(getFirestore(), academyId);
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const exceptionsCol = db.collection("academies").doc(academyId).collection("ScheduleExceptions");
   const exceptionDocRef = exceptionsCol.doc();
 
@@ -1409,7 +1964,7 @@ exports.declareGroupHoliday = onCall({ cors: true }, async (request) => {
     type: "holiday",
     reason: reason,
     createdBy: callerUid,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   // Update existing scheduled lessons on that date that do NOT have attendance recorded
@@ -1433,7 +1988,7 @@ exports.declareGroupHoliday = onCall({ cors: true }, async (request) => {
         status: "holiday",
         cancellationReason: reason,
         holidayId: exceptionDocRef.id,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
       });
     }
     await batch.commit();
@@ -1458,7 +2013,7 @@ exports.updateLessonStatus = onCall({ cors: true }, async (request) => {
   }
 
   const callerUid = request.auth.uid;
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists || callerDoc.data().isActive !== true) {
     throw new HttpsError("permission-denied", "حسابك غير مصرح له بتنفيذ هذه العملية.");
   }
@@ -1488,10 +2043,10 @@ exports.updateLessonStatus = onCall({ cors: true }, async (request) => {
     throw new HttpsError("invalid-argument", "معرف الأكاديمية والدرس مطلوبان.");
   }
   if (callerRole === "admin") {
-    await assertOperationalAcademy(admin.firestore(), academyId);
+    await assertOperationalAcademy(getFirestore(), academyId);
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const lessonRef = db
     .collection("academies")
     .doc(academyId)
@@ -1511,14 +2066,14 @@ exports.updateLessonStatus = onCall({ cors: true }, async (request) => {
     status: newStatus,
     isManuallyOverridden: true,
     statusModifiedBy: callerUid,
-    statusModifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    statusModifiedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
   };
 
   if (newStatus === "cancelled") {
     updates.cancellationReason = reason || "تم الإلغاء بواسطة الإدارة";
     updates.cancelledBy = callerUid;
-    updates.cancelledAt = admin.firestore.FieldValue.serverTimestamp();
+    updates.cancelledAt = FieldValue.serverTimestamp();
 
     const exceptionRef = db
       .collection("academies")
@@ -1533,12 +2088,12 @@ exports.updateLessonStatus = onCall({ cors: true }, async (request) => {
       type: "cancellation",
       reason: reason || "تم الإلغاء بواسطة الإدارة",
       createdBy: callerUid,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
     });
   } else if (newStatus === "holiday") {
     updates.cancellationReason = reason || "عطلة رسمية";
     updates.cancelledBy = callerUid;
-    updates.cancelledAt = admin.firestore.FieldValue.serverTimestamp();
+    updates.cancelledAt = FieldValue.serverTimestamp();
 
     const exceptionRef = db
       .collection("academies")
@@ -1553,7 +2108,7 @@ exports.updateLessonStatus = onCall({ cors: true }, async (request) => {
       type: "holiday",
       reason: reason || "عطلة رسمية",
       createdBy: callerUid,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
     });
   } else {
     // Reopening / setting to scheduled, inProgress, or completed
@@ -1591,7 +2146,7 @@ exports.sendAcademyNotification = onCall({ cors: true }, async (request) => {
   }
 
   const callerUid = request.auth.uid;
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists) {
     throw new HttpsError("permission-denied", "ملف المستخدم الخاص بك غير موجود.");
   }
@@ -1622,7 +2177,7 @@ exports.sendAcademyNotification = onCall({ cors: true }, async (request) => {
     if (!parsedEnd) {
       throw new HttpsError("invalid-argument", "تاريخ نهاية الاشتراك غير صالح.");
     }
-    relatedSubscriptionEnd = admin.firestore.Timestamp.fromDate(parsedEnd);
+    relatedSubscriptionEnd = Timestamp.fromDate(parsedEnd);
   }
 
   const academySnap = await admin
@@ -1647,7 +2202,7 @@ exports.sendAcademyNotification = onCall({ cors: true }, async (request) => {
     message: message,
     type: type,
     isRead: false,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
     readAt: null,
     relatedSubscriptionEnd: relatedSubscriptionEnd,
     actionType: actionType || null,
@@ -1671,7 +2226,7 @@ exports.deleteAcademyNotification = onCall({ cors: true }, async (request) => {
   }
 
   const callerUid = request.auth.uid;
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists) {
     throw new HttpsError("permission-denied", "ملف المستخدم الخاص بك غير موجود.");
   }
@@ -1708,7 +2263,7 @@ exports.sendRenewalReminder = onCall({ cors: true }, async (request) => {
   }
 
   const callerUid = request.auth.uid;
-  const callerDoc = await admin.firestore().collection("users").doc(callerUid).get();
+  const callerDoc = await getFirestore().collection("users").doc(callerUid).get();
   if (!callerDoc.exists) {
     throw new HttpsError("permission-denied", "ملف المستخدم الخاص بك غير موجود.");
   }
@@ -1721,7 +2276,7 @@ exports.sendRenewalReminder = onCall({ cors: true }, async (request) => {
     throw new HttpsError("invalid-argument", "معرف الأكاديمية مطلوب.");
   }
 
-  const academyRef = admin.firestore().collection("academies").doc(academyId);
+  const academyRef = getFirestore().collection("academies").doc(academyId);
   const academySnap = await academyRef.get();
   if (!academySnap.exists) {
     throw new HttpsError("not-found", "الأكاديمية المحددة غير موجودة.");
@@ -1745,9 +2300,9 @@ exports.sendRenewalReminder = onCall({ cors: true }, async (request) => {
     message: copy.message,
     type: "subscription_reminder",
     isRead: false,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
     readAt: null,
-    relatedSubscriptionEnd: admin.firestore.Timestamp.fromDate(end),
+    relatedSubscriptionEnd: Timestamp.fromDate(end),
     actionType: "subscription",
     actionTarget: null,
     senderId: callerUid,
@@ -1771,7 +2326,7 @@ exports.subscriptionReminderNotifications = onSchedule(
     timeZone: "Africa/Cairo",
   },
   async () => {
-    const db = admin.firestore();
+    const db = getFirestore();
     const now = new Date();
     const academiesSnap = await db.collection("academies").get();
 
@@ -1815,9 +2370,9 @@ exports.subscriptionReminderNotifications = onSchedule(
           message: copy.message,
           type: "subscription_reminder",
           isRead: false,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          createdAt: FieldValue.serverTimestamp(),
           readAt: null,
-          relatedSubscriptionEnd: admin.firestore.Timestamp.fromDate(end),
+          relatedSubscriptionEnd: Timestamp.fromDate(end),
           actionType: "subscription",
           actionTarget: null,
           senderId: "system",

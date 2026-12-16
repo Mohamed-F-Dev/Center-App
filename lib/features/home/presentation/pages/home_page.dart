@@ -39,15 +39,14 @@ class _HomeView extends StatelessWidget {
     return BlocConsumer<AuthCubit, AuthState>(
       listenWhen: (AuthState previous, AuthState current) =>
           (current.isUnauthenticated && previous.status != current.status) ||
-          (current.isAuthenticated &&
-              current.user?.role == AuthRole.teacher &&
-              previous.user?.role != AuthRole.teacher),
+          (current.isAuthenticated && current.status != previous.status),
       listener: (BuildContext context, AuthState state) {
-        Navigator.of(context).pushReplacementNamed(
-          state.user?.role == AuthRole.teacher
-              ? AppRoutes.teacherHome
-              : AppRoutes.login,
-        );
+        final String destination = state.isAuthenticated
+            ? (state.user?.role == AuthRole.teacher
+                  ? AppRoutes.teacherHome
+                  : AppRoutes.studentHome)
+            : AppRoutes.login;
+        Navigator.of(context).pushReplacementNamed(destination);
       },
       builder: (BuildContext context, AuthState state) {
         final AuthUser? user = state.user;

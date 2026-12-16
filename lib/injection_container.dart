@@ -14,6 +14,9 @@ import 'features/onboarding/data/repositories/onboarding_repository.dart';
 import 'features/onboarding/presentation/cubit/onboarding_cubit.dart';
 import 'features/splash/data/repositories/splash_repository.dart';
 import 'features/splash/presentation/cubit/splash_cubit.dart';
+import 'features/student/data/datasources/firebase_student_data_source.dart';
+import 'features/student/data/repositories/student_repository.dart';
+import 'features/student/presentation/cubit/student_workspace_cubit.dart';
 import 'features/teacher/data/datasources/firebase_teacher_data_source.dart';
 import 'features/teacher/data/repositories/teacher_repository.dart';
 import 'features/teacher/presentation/cubit/teacher_attendance_cubit.dart';
@@ -95,5 +98,16 @@ Future<void> initDependencies() async {
   );
   sl.registerFactory<TeacherNotificationsCubit>(
     () => TeacherNotificationsCubit(sl<TeacherRepository>()),
+  );
+
+  // Parent / student portal feature
+  sl.registerLazySingleton<FirebaseStudentDataSource>(
+    () => FirebaseStudentDataSource(),
+  );
+  sl.registerLazySingleton<StudentRepository>(
+    () => StudentRepository(sl<FirebaseStudentDataSource>()),
+  );
+  sl.registerFactory<StudentWorkspaceCubit>(
+    () => StudentWorkspaceCubit(sl<StudentRepository>()),
   );
 }

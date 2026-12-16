@@ -54,6 +54,29 @@ service cloud.firestore {
       return isAcademyTeacher(academyId) && isTeacherActive(academyId);
     }
 
+    function isAcademyStudent(academyId) {
+      return isAuthenticated() &&
+        userData().get('role', '') in ['student', 'parent'] &&
+        userData().get('academyId', '') == academyId;
+    }
+
+    function getStudentDocId() {
+      return userData().get('studentId', '');
+    }
+
+    function studentHasGroup(academyId, groupId) {
+      return isAcademyStudent(academyId) &&
+        groupId != '' &&
+        getStudentDocId() != '' && (
+          exists(
+            /databases/$(database)/documents/academies/$(academyId)/groupMembers/$(groupId + '_' + getStudentDocId())
+          ) ||
+          get(
+            /databases/$(database)/documents/academies/$(academyId)/students/$(getStudentDocId())
+          ).data.get('groupIds', []).hasAny([groupId])
+        );
+    }
+
     // ---------------------------------------------------------------------
     // Subscription / suspension helpers
     // ---------------------------------------------------------------------
@@ -239,34 +262,46 @@ service cloud.firestore {
       }
 
       // -------------------------------------------------------------------
-      // Teacher notifications: academy admin sends, teacher reads own inbox
-      // and can update read state or delete their own notifications.
+      // Teacher notifications: academy admins send one document per teacher.
+      // Teachers can read/delete only their own documents and update read
+      // state; only admins (and super admins) may create them.
       // -------------------------------------------------------------------
       match /teacherNotifications/{notificationId} {
         allow read: if isSuperAdmin() || isAcademyAdmin(academyId) || (
           isAcademyTeacher(academyId) &&
           resource.data.get('teacherUid', '') == request.auth.uid
         );
-
         allow create: if isSuperAdmin() || (
-          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
-        );
-
-        allow update: if isSuperAdmin() || (
           isAcademyAdmin(academyId) &&
-          request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['isRead', 'readAt'])
+          isAcademyOperational(academyId) &&
+          request.resource.data.teacherId is string &&
+          request.resource.data.teacherId != '' &&
+          request.resource.data.teacherUid is string &&
+          request.resource.data.teacherUid != ''
+        );
+        allow update: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
         ) || (
           isAcademyTeacher(academyId) &&
           resource.data.get('teacherUid', '') == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['isRead', 'readAt'])
         );
-
-        allow delete: if isSuperAdmin() || isAcademyAdmin(academyId) || (
+        allow delete: if isSuperAdmin() || (
+          isAcademyAdmin(academyId) && isAcademyOperational(academyId)
+        ) || (
           isAcademyTeacher(academyId) &&
           resource.data.get('teacherUid', '') == request.auth.uid
         );
+      }
+
+      // -------------------------------------------------------------------
+      // Reserved short student codes: written only by the trusted
+      // createStudentAccount Cloud Function (Admin SDK bypasses these rules).
+      // Never deleted with the student so codes are never reused.
+      // -------------------------------------------------------------------
+      match /studentCodes/{code} {
+        allow read, write: if false;
       }
 
       // -------------------------------------------------------------------
@@ -314,6 +349,9 @@ service cloud.firestore {
               resource.data.get('teacherId', '') == getTeacherDocId()) ||
             resource.data.get('teacherIds', []).hasAny([getTeacherDocId()])
           )
+        ) || (
+          isAcademyStudent(academyId) &&
+          studentHasGroup(academyId, resource.data.get('groupId', ''))
         );
 
         allow create, delete: if isSuperAdmin() || (
@@ -365,7 +403,10 @@ service cloud.firestore {
       // -------------------------------------------------------------------
       match /Attendance/{attendanceId} {
         allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
-          isAcademyTeacher(academyId);
+          isAcademyTeacher(academyId) || (
+            isAcademyStudent(academyId) &&
+            resource.data.get('studentId', '') == getStudentDocId()
+          );
 
         allow create, update: if isSuperAdmin() || (
           isAcademyAdmin(academyId) && isAcademyOperational(academyId)
@@ -401,18 +442,22 @@ service cloud.firestore {
       // -------------------------------------------------------------------
       match /Groups/{groupId} {
         allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
-          isAcademyTeacher(academyId);
+          isAcademyTeacher(academyId) ||
+          studentHasGroup(academyId, groupId);
         allow create, update, delete: if isSuperAdmin() || (
           isAcademyAdmin(academyId) && isAcademyOperational(academyId)
         );
       }
 
       // -------------------------------------------------------------------
-      // Group memberships (admin-managed; teachers only read)
+      // Group memberships (admin-managed; teachers and students read)
       // -------------------------------------------------------------------
       match /groupMembers/{membershipId} {
         allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
-          isAcademyTeacher(academyId);
+          isAcademyTeacher(academyId) || (
+            isAcademyStudent(academyId) &&
+            resource.data.get('studentId', '') == getStudentDocId()
+          );
         allow create, update, delete: if isSuperAdmin() || (
           isAcademyAdmin(academyId) && isAcademyOperational(academyId)
         );
@@ -423,7 +468,12 @@ service cloud.firestore {
       // -------------------------------------------------------------------
       match /students/{studentId} {
         allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
-          isAcademyTeacher(academyId);
+          isAcademyTeacher(academyId) || (
+            isAcademyStudent(academyId) && (
+              studentId == getStudentDocId() ||
+              resource.data.get('uid', '') == request.auth.uid
+            )
+          );
 
         allow create: if isSuperAdmin() || (
           isAcademyAdmin(academyId) &&
@@ -446,7 +496,12 @@ service cloud.firestore {
       // Legacy uppercase collection.
       match /Students/{studentId} {
         allow read: if isSuperAdmin() || isAcademyAdmin(academyId) ||
-          isAcademyTeacher(academyId);
+          isAcademyTeacher(academyId) || (
+            isAcademyStudent(academyId) && (
+              studentId == getStudentDocId() ||
+              resource.data.get('uid', '') == request.auth.uid
+            )
+          );
         allow create, update, delete: if isSuperAdmin() || (
           isAcademyAdmin(academyId) && isAcademyOperational(academyId)
         );
@@ -510,21 +565,30 @@ service cloud.firestore {
       // Payments / monthly subscriptions (financial data: admin + super only)
       // -------------------------------------------------------------------
       match /Payments/{paymentId} {
-        allow read: if isSuperAdmin() || isAcademyAdmin(academyId);
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) || (
+          isAcademyStudent(academyId) &&
+          resource.data.get('studentId', '') == getStudentDocId()
+        );
         allow create, update, delete: if isSuperAdmin() || (
           isAcademyAdmin(academyId) && isAcademyOperational(academyId)
         );
       }
 
       match /payments/{paymentId} {
-        allow read: if isSuperAdmin() || isAcademyAdmin(academyId);
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) || (
+          isAcademyStudent(academyId) &&
+          resource.data.get('studentId', '') == getStudentDocId()
+        );
         allow create, update, delete: if isSuperAdmin() || (
           isAcademyAdmin(academyId) && isAcademyOperational(academyId)
         );
       }
 
       match /monthlySubscriptions/{subscriptionId} {
-        allow read: if isSuperAdmin() || isAcademyAdmin(academyId);
+        allow read: if isSuperAdmin() || isAcademyAdmin(academyId) || (
+          isAcademyStudent(academyId) &&
+          resource.data.get('studentId', '') == getStudentDocId()
+        );
         allow create, update, delete: if isSuperAdmin() || (
           isAcademyAdmin(academyId) && isAcademyOperational(academyId)
         );
